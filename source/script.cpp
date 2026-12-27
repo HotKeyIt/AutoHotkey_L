@@ -10283,6 +10283,12 @@ ResultType Line::ExecUntil(ExecUntilMode aMode, ResultToken *aResultToken, Line 
 				{
 					if (thrown_token) // The new error takes precedence over this one.
 						g_script.FreeExceptionToken(thrown_token);
+					if (result == EARLY_RETURN && aResultToken) // The value isn't going to be returned.
+					{
+						aResultToken->Free();
+						aResultToken->mem_to_free = nullptr;
+						aResultToken->SetValue(_T(""), 0);
+					}
 					if (res == FAIL || res == EARLY_EXIT)
 						// Above: It's borderline whether Exit should be valid here, but it's allowed for
 						// two reasons: 1) if the script was non-persistent it could have already terminated
