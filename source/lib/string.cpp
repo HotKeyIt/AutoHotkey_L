@@ -413,6 +413,7 @@ BIF_DECL(BIF_StrReplace)
 bif_impl FResult StrSplit(StrArg aInputString, ExprTokenType *aDelimiters, optl<StrArg> aOmitChars, optl<int> aMaxParts, IObject *&aRetVal)
 {
 	LPTSTR *aDelimiterList = NULL;
+	TCHAR number_buf[MAX_NUMBER_SIZE];
 	int aDelimiterCount = 0;
 	auto aOmitList = aOmitChars.value_or_empty();
 	int splits_left = -2;
@@ -441,7 +442,7 @@ bif_impl FResult StrSplit(StrArg aInputString, ExprTokenType *aDelimiters, optl<
 		else
 		{
 			aDelimiterList = (LPTSTR *)_alloca(sizeof(LPTSTR *));
-			*aDelimiterList = TokenToString(*aDelimiters);
+			*aDelimiterList = TokenToString(*aDelimiters, number_buf);
 			aDelimiterCount = **aDelimiterList != '\0'; // i.e. non-empty string.
 		}
 	}
