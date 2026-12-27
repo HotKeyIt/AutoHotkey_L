@@ -10470,6 +10470,7 @@ ResultType Line::ExecUntil(ExecUntilMode aMode, ResultToken *aResultToken, Line 
 					for (arg = 0; arg < arg_count; ++arg)
 					{
 						ResultToken case_value;
+						case_value.mem_to_free = NULL;
 						result = case_line->ExpandSingleArg(arg, case_value, our_deref_buf, our_deref_buf_size);
 						if (result != OK)
 						{
@@ -10482,6 +10483,7 @@ ResultType Line::ExecUntil(ExecUntilMode aMode, ResultToken *aResultToken, Line 
 							result = EvaluateSwitchCase(switch_value, switch_is_numeric, case_value, string_case_sense);
 							if (result != CONDITION_TRUE && result != CONDITION_FALSE)
 							{
+								case_value.Free();
 								line_to_execute = NULL; // Do not execute default case.
 								break;
 							}
@@ -10490,8 +10492,7 @@ ResultType Line::ExecUntil(ExecUntilMode aMode, ResultToken *aResultToken, Line 
 						}
 						else
 							found = TokenToBOOL(case_value);
-						if (case_value.symbol == SYM_OBJECT)
-							case_value.object->Release();
+						case_value.Free();
 						if (found)
 						{
 							line_to_execute = case_line->mNextLine;
