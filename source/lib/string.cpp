@@ -346,6 +346,10 @@ BIF_DECL(BIF_StrCase)
 	aResultToken.symbol = SYM_STRING;
 	contents = aResultToken.marker;
 
+	if (_f_callee_id != FID_StrTitle) // The usual case, much faster.
+		contents += StrCaseAscii(contents, contents, length, _f_callee_id == FID_StrUpper);
+	if (!*contents)
+		return;
 	if (_f_callee_id == FID_StrLower)
 		CharLower(contents);
 	else if (_f_callee_id == FID_StrUpper)
