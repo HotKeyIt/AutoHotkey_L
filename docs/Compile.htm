@@ -1,0 +1,81 @@
+<!DOCTYPE HTML>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Compile (Script to Program with Native Code) | AutoHotkey v2</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root { color-scheme: light dark; }
+body { font: 15px/1.5 "Segoe UI", Arial, sans-serif; max-width: 860px; margin: 24px auto; padding: 0 16px; }
+h1 { font-size: 26px; } h2 { font-size: 20px; margin-top: 32px; border-bottom: 1px solid #8886; }
+code, pre { font-family: Consolas, monospace; font-size: 14px; }
+pre { padding: 10px 12px; background: #8882; overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; } th, td { border: 1px solid #8886; padding: 5px 8px; text-align: left; vertical-align: top; }
+</style>
+</head>
+<body>
+<h1>Compile</h1>
+<p><code>Compile\Compile.exe</code> turns a script for AutoHotkey v2.0 into a program (.exe) which runs without AutoHotkey being installed. It does what Ahk2Exe does, with the same command line, <a href="https://www.autohotkey.com/docs/v2/misc/Ahk2ExeDirectives.htm">compiler directives</a> and exit codes, and can compile the functions of the script to <a href="#Native">native code</a>.</p>
+<ul>
+  <li><a href="#Base">Base File</a></li>
+  <li><a href="#Run">Window and Command Line</a></li>
+  <li><a href="#Native">Native Code</a></li>
+  <li><a href="#Dynamic">Other Scripts</a></li>
+  <li><a href="#Differences">Differences from Ahk2Exe</a></li>
+</ul>
+
+<h2 id="Base">Base File</h2>
+<p>The base file is the AutoHotkey .exe into which the script is put. Native code needs a base file which can run it: <code>bin\AutoHotkey64.exe</code> or <code>bin\AutoHotkey32.exe</code>. This is AutoHotkey v2.0.36 with the additions for native code; its version is shown as <code>2.0.36+native</code>. Scripts behave as in the official version.</p>
+<p>The official AutoHotkey64.exe can be the base file too, but it can't run native code. The script is then compiled without it, as by Ahk2Exe, and if native code was wanted there is a warning.</p>
+
+<h2 id="Run">Window and Command Line</h2>
+<p>Start <code>Compile.exe</code>, choose the script or drop it onto the window, select <strong>Native code</strong> and press <strong>Compile</strong>. All other fields can be left as they are: the program gets the name of the script and is written beside it. <strong>Save options as default</strong> keeps the options, also for the command line.</p>
+<pre>Compile.exe /in MyScript.ahk /out MyProgram.exe /base AutoHotkey64.exe /native 1</pre>
+<table>
+  <tr><th>Parameter</th><th>Meaning</th></tr>
+  <tr><td><code>/in <i>File</i></code></td><td>The script. Required, except with <code>/gui</code>.</td></tr>
+  <tr><td><code>/out <i>File</i></code></td><td>The program to be written.</td></tr>
+  <tr><td><code>/base <i>File</i></code></td><td>The base file (also <code>/bin</code>). A relative path refers to the current folder.</td></tr>
+  <tr><td><code>/native <i>0|1</i></code></td><td>1 compiles to native code.</td></tr>
+  <tr><td><code>/icon <i>File</i></code></td><td>An .ico file.</td></tr>
+  <tr><td><code>/name</code>, <code>/version</code>, <code>/description</code>, <code>/company</code>, <code>/copyright</code></td><td>The version information of the program, each followed by a text.</td></tr>
+  <tr><td><code>/resourceid <i>ID</i></code></td><td>The resource for the script.</td></tr>
+  <tr><td><code>/compress <i>n</i></code></td><td>0: don't pack, 1: MPRESS, 2: UPX. These are separate programs, which must be in the folder of Compile.exe.</td></tr>
+  <tr><td><code>/cp <i>CodePage</i></code></td><td>The code page of the script files, for example 1252 or UTF-8.</td></tr>
+  <tr><td><code>/ahk <i>File</i></code></td><td>The AutoHotkey .exe which checks the script and runs Obey directives.</td></tr>
+  <tr><td><code>/silent [verbose]</code></td><td>Never shows a message box; messages go to stdout and stderr.</td></tr>
+  <tr><td><code>/gui</code></td><td>Opens the window with the given settings.</td></tr>
+</table>
+<p>In a script, the directive <code>;@Ahk2Exe-Native</code> turns native code on, and <code>;@Ahk2Exe-Native 0</code> off. The command line has priority.</p>
+
+<h2 id="Native">Native Code</h2>
+<p>Normally a compiled script still consists of text which AutoHotkey interprets. With native code, the functions of the script are translated to C++ and compiled to machine code, which is added to the program. Calculations, loops and work with strings, arrays and objects become much faster; time spent in Windows, in windows and controls, in RegEx or waiting stays the same. The program is still a single file and needs nothing but Windows.</p>
+<ul>
+  <li><code>Compile.exe</code> contains the C++ compiler, so nothing else has to be installed: Clang 22.1.8 and its linker, built from the unchanged source code of LLVM with <code>Compiler\Native\clang\build-clang.ps1</code>. While it compiles, it is unpacked into a temporary folder (78 MB), which is deleted at the end. Windows 8 or later is required for compiling, not for the programs.</li>
+  <li>Compile.exe needs the files in <code>Compiler\Native</code> and <code>source\native_rt.h</code>.</li>
+  <li>Hotkey and event functions, methods, closures and nested functions are compiled too. Outside of functions, code is only compiled if it has a loop.</li>
+  <li>A function which can't be compiled is interpreted as before, for example one with Goto and a variable label. Compile says how many there are.</li>
+</ul>
+<p>What is different in compiled functions:</p>
+<ul>
+  <li><a href="https://www.autohotkey.com/docs/v2/lib/ListLines.htm">ListLines</a> doesn't show their lines.</li>
+  <li>Timers, hotkeys and messages can interrupt them in loops and when they call other functions, not between any two lines.</li>
+  <li>While a debugger is connected, the script is interpreted.</li>
+</ul>
+<p>The environment variable <code>AHK_NATIVE_LOG=1</code> makes a program report on stderr whether its native code is used.</p>
+
+<h2 id="Dynamic">Other Scripts</h2>
+<p>A program can run another script file or a text in a second process, as AutoHotkey does, with the switch <a href="https://www.autohotkey.com/docs/v2/Scripts.htm#SlashScript">/script</a>:</p>
+<pre>Run '"' A_AhkPath '" /script "' A_ScriptDir '\Other.ahk"'</pre>
+<p>Such a script isn't part of the program and is interpreted. To get native code for it, compile it to a program of its own.</p>
+<p>Directives of AutoHotkey_H such as <code>;@Ahk2Exe-NativeThread</code> have no effect here, so that a script can be compiled for both.</p>
+
+<h2 id="Differences">Differences from Ahk2Exe</h2>
+<ul>
+  <li>Errors and warnings are shown in the window or written to stderr instead of message boxes.</li>
+  <li>What isn't given in the version information is filled in: the name is that of the output file and the version is 1.0.0.0.</li>
+  <li>"Check for updates" opens the web pages instead of downloading.</li>
+  <li>The options are stored in <code>HKCU\Software\AutoHotkey\CompileNative</code>. Until they are saved, those of Ahk2Exe are used.</li>
+</ul>
+</body>
+</html>

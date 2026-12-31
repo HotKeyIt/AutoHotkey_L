@@ -243,6 +243,8 @@ enum VarRefUsageType { VARREF_READ = 0, VARREF_ISSET, VARREF_READ_MAYBE
 #define VARREF_IS_READ(var_usage) ((var_usage) == VARREF_READ || (var_usage) == VARREF_READ_MAYBE) // But not VARREF_ISSET.
 
 
+#include "native_v20.h" // native code
+
 struct ExprTokenType; // Forward declarations for use below.
 struct ResultToken;
 struct IDebugProperties;
@@ -421,6 +423,9 @@ struct ExprTokenType  // Something in the compiler hates the name TokenType, so 
 		return CopyValueFrom(other); // Currently nothing needs to be done differently.
 	}
 
+	void SetVar(Var *aVar, VarRefUsageType aUsage) { SetVar(aVar), var_usage = aUsage; } // See native_v20.h.
+	void Unset(UnsetKind = UnsetKind::Blank) { SetValue(_T(""), 0); }
+	static constexpr int pop_count = 0;
 	void SetVarRef(Var *aVar)
 	{
 		symbol = SYM_VAR;
@@ -441,7 +446,7 @@ struct ExprTokenType  // Something in the compiler hates the name TokenType, so 
 		var_usage = VARREF_READ;
 	}
 
-private: // Force code to use one of the CopyFrom() methods, for clarity.
+public: // Force code to use one of the CopyFrom() methods, for clarity.
 	ExprTokenType & operator = (ExprTokenType &other)
 	{
 		return *this;
@@ -454,6 +459,7 @@ class Object;
 class BuiltInFunc;
 struct ResultToken : public ExprTokenType
 {
+	static constexpr UnsetKind unset_kind = UnsetKind::Blank; // See native_v20.h.
 	LPTSTR buf; // Points to a buffer of _f_retval_buf_size characters for returning short strings and misc purposes.
 	LPTSTR mem_to_free; // Callee stores memory allocated for the result here.  Must be NULL or equal to marker.
 #ifdef ENABLE_HALF_BAKED_NAMED_PARAMS
@@ -590,7 +596,7 @@ struct ResultToken : public ExprTokenType
 	
 	BuiltInFunc *func; // For maintainability, this is separate from the ExprTokenType union.  Its main uses are func->mID and func->mOutputVars.
 
-private:
+public:
 	// Currently can't be included in the value union because meta-functions
 	// need the EARLY_RETURN result *and* return value passed back.  However,
 	// probably best to keep it separate for code size and maintainability.
@@ -638,6 +644,7 @@ enum enum_act {
 // All others are not included in g_act, and are only used for misc. purposes:
 // ================================================================================
 , ACT_MOUSEMOVE, ACT_MOUSECLICK, ACT_MOUSECLICKDRAG // Used by PerformMouse().
+, ACT_NATIVE // Native code: In front of a statement which has compiled code (mAttribute); see NativeBindAdded().
 };
 
 #define ACT_IS_IF(ActionType) (ActionType == ACT_IF)
@@ -650,7 +657,7 @@ enum enum_act {
 // for one of the following reasons: 1) action has no args, 2) action's args are
 // always fully resolved at load time, 3) action is never executed by ExecUntil(),
 // 4) action needs to be the one to call ExpandArgs(), or does so for optimization.
-#define ACT_EXPANDS_ITS_OWN_ARGS(ActionType) (ActionType == ACT_ASSIGNEXPR \
+#define ACT_EXPANDS_ITS_OWN_ARGS(ActionType) (ActionType == ACT_ASSIGNEXPR || ActionType == ACT_NATIVE \
 	|| (ActionType >= ACT_FOR && ActionType <= ACT_CONTINUE) \
 	|| (ActionType >= ACT_TRY && ActionType <= ACT_CASE))
 

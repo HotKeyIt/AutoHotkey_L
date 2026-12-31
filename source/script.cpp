@@ -1050,7 +1050,8 @@ ResultType Script::AutoExecSection()
 		mLastPeekTime = GetTickCount();
 
 		DEBUGGER_STACK_PUSH(g_AutoExecuteThreadDesc)
-		ExecUntil_result = mFirstLine->ExecUntil(UNTIL_RETURN); // Might never return (e.g. infinite loop or ExitApp).
+		auto native = NativeOf(mFirstModule);
+		ExecUntil_result = native && NativeHasBody(*native) ? NativeBody(*native, nullptr) : mFirstLine->ExecUntil(UNTIL_RETURN); // Might never return (e.g. infinite loop or ExitApp).
 		DEBUGGER_STACK_POP()
 
 		mAutoExecSectionIsRunning = false;
@@ -1661,12 +1662,14 @@ ResultType Script::OpenIncludedFile(TextStream *&ts, LPCTSTR aFileSpec, bool aAl
 
 	TextMem::Buffer textbuf(nullptr, 0, false);
 	HRSRC hRes;
-	if (*aFileSpec == '*' && aFileSpec[1] && (hRes = FindResource(NULL, aFileSpec + 1, RT_RCDATA)))
+	HMODULE res_module;
+	if (*aFileSpec == '*' && aFileSpec[1] && ((hRes = g_NativeTarget ? FindResource(res_module = g_NativeTarget, aFileSpec + 1, RT_RCDATA) : NULL)
+		|| (hRes = FindResource(res_module = NULL, aFileSpec + 1, RT_RCDATA)))) // Native code: g_NativeTarget
 	{
-		HGLOBAL hResData = LoadResource(NULL, hRes);
+		HGLOBAL hResData = LoadResource(res_module, hRes);
 		if (hResData && (textbuf.mBuffer = LockResource(hResData)))
 		{
-			textbuf.mLength = SizeofResource(NULL, hRes);
+			textbuf.mLength = SizeofResource(res_module, hRes);
 			filespec_to_open = textbuf;
 			codepage = CP_UTF8;
 			ts = new TextMem();
@@ -1694,7 +1697,7 @@ ResultType Script::OpenIncludedFile(TextStream *&ts, LPCTSTR aFileSpec, bool aAl
 	if (!source_file_index)
 	{
 		// Load any pre-script resource.
-		if (FindResource(NULL, SCRIPT_PRESOURCE_NAME, RT_RCDATA)
+		if (FindResource(g_NativeTarget, SCRIPT_PRESOURCE_NAME, RT_RCDATA) // Native code: g_NativeTarget
 			&& !LoadIncludedFile(SCRIPT_PRESOURCE_SPEC, false, false))
 			return FAIL;
 
@@ -6265,6 +6268,7 @@ ResultType Script::DefineClass(LPTSTR aBuf)
 	{
 		class_var->Assign(class_object); // Assign to global variable named %class_name%.
 		class_var->MakeReadOnly();
+		class_var->Scope() |= VAR_CLASS;
 		class_var->MarkUninitialized(); // This enables the constructor to be called on first use.
 	}
 
@@ -9748,7 +9752,7 @@ ResultType Line::ExecUntil(ExecUntilMode aMode, ResultToken *aResultToken, Line 
 			LOG_LINE(line)
 
 #ifdef CONFIG_DEBUGGER
-		if (g_Debugger.IsConnected() && line->mActionType != ACT_WHILE) // L31: PreExecLine of ACT_WHILE is now handled in PerformLoopWhile() where inspecting A_Index will yield the correct result.
+		if (g_Debugger.IsConnected() && line->mActionType != ACT_WHILE && line->mActionType != ACT_NATIVE) // L31: PreExecLine of ACT_WHILE is now handled in PerformLoopWhile() where inspecting A_Index will yield the correct result.
 			g_Debugger.PreExecLine(line);
 #endif
 
@@ -10655,6 +10659,20 @@ ResultType Line::ExecUntil(ExecUntilMode aMode, ResultToken *aResultToken, Line 
 			if (result != OK || aMode == ONLY_ONE_LINE)
 				return result; // Usually OK or FAIL; can also be EARLY_EXIT.
 			line = line->mNextLine;
+			continue;
+
+		case ACT_NATIVE: // The compiled code of the statement which follows (native.h)
+			if (!NativeHasBody(line->mAttribute))
+			{
+				line = line->mNextLine;
+				continue;
+			}
+			result = NativeStatement(line->mAttribute);
+			if (result == EARLY_RETURN && aMode == UNTIL_RETURN)
+				return OK;
+			if (result != OK || aMode == ONLY_ONE_LINE)
+				return result;
+			line = line->mRelatedLine;
 			continue;
 
 		case ACT_STATIC:
@@ -11969,6 +11987,8 @@ LPTSTR Line::ToText(LPTSTR aBuf, int aBufSize, bool aCRLF, DWORD aElapsed, bool 
 // Translates this line into its text equivalent, putting the result into aBuf and
 // returning the position in aBuf of its new string terminator.
 {
+	if (mActionType == ACT_NATIVE && mNextLine)
+		return mNextLine->ToText(aBuf, aBufSize, aCRLF, aElapsed, aLineWasResumed, aLineNumber);
 	if (aBufSize < 3)
 		return aBuf;
 	else
@@ -12297,7 +12317,8 @@ ResultType Script::PreparseVarRefs()
 				case VAR_CONSTANT:
 					// Resolve constants to their values, except in cases like IsSet(SomeClass), or when
 					// the constant is a closure (which may change each time the outer function is called).
-					if (!token->var->IsLocal() && VARREF_IS_READ(token->var_usage) && !token->var->IsUninitialized())
+					if (!token->var->IsLocal() && VARREF_IS_READ(token->var_usage) && !token->var->IsUninitialized()
+						&& !(g_NativeAdding && (token->var->Scope() & VAR_CLASS)))
 						token->var->ToToken(*token);
 					continue;
 				case VAR_VIRTUAL:

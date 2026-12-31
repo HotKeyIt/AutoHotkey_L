@@ -114,6 +114,7 @@ BIF_DECL(BIF_ObjBindMethod)
 
 BIF_DECL(BIF_ObjPtr)
 {
+	OBJECT_POINTER_LEAVES // native code
 	if (_f_callee_id >= FID_ObjFromPtr)
 	{
 		auto obj = (IObject *)ParamIndexToInt64(0);

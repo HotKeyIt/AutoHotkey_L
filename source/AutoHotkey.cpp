@@ -79,6 +79,16 @@ int WINAPI _tWinMain (HINSTANCE hInstance, HINSTANCE hPrevInstance, LPTSTR lpCmd
 	if (!load_result) // LoadFromFile() relies upon us to do this check.  No script was loaded or we're in /iLib mode, so nothing more to do.
 		return 0;
 
+#ifndef AUTOHOTKEYSC
+#ifndef CONFIG_DLL
+	if (g_NativeEmit)
+	{
+		int result = NativeEmit(g_NativeEmit);
+		return result;
+	}
+#endif
+#endif
+	NativeBind(); // native code
 	switch (CheckPriorInstance())
 	{
 	case EARLY_EXIT: return 0;
@@ -136,6 +146,18 @@ ResultType ParseCmdLineArgs(LPTSTR &script_filespec)
 				|| g_script.mCmdLineInclude) // Only one is supported, so abort if there's more.
 				return FAIL;
 			g_script.mCmdLineInclude = __targv[i];
+		}
+		else if (!_tcsicmp(param, _T("/Native")) || !_tcsicmp(param, _T("/EmitNative")))
+		{
+			if (++i >= __argc)
+				return FAIL;
+			(param[1] == 'N' || param[1] == 'n' ? g_NativeModule : g_NativeEmit) = __targv[i];
+		}
+		else if (!_tcsicmp(param, _T("/NativeTarget")))
+		{
+			if (++i >= __argc)
+				return FAIL;
+			g_NativeTarget = LoadLibraryEx(__targv[i], NULL, LOAD_LIBRARY_AS_DATAFILE);
 		}
 		else if (!_tcsicmp(param, _T("/validate")))
 			g_script.mValidateThenExit = true;

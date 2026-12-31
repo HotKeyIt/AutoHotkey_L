@@ -117,7 +117,7 @@ class VarRef;
 #endif
 class Var
 {
-private:
+public:
 	// Keep VarBkp (above) in sync with any changes made to the members here.
 	union // 64-bit members kept at the top of the struct to reduce the chance that they'll span 2 64-bit regions.
 	{
@@ -171,6 +171,7 @@ private:
 	#define VAR_LOCAL			0x02
 	#define VAR_VARREF			0x04 // This is a VarRef (used to determine whether the ToReturnValue optimization is safe).
 	#define VAR_DOWNVAR			0x08 // This var is captured by a nested function/closure (it's in Func::mDownVar).
+	#define VAR_CLASS			VAR_DOWNVAR // Native code: If global, this is a class of the script, not a built-in one.
 	#define VAR_LOCAL_FUNCPARAM	0x10 // Indicates this local var is a function's parameter.  VAR_LOCAL_DECLARED should also be set.
 	#define VAR_LOCAL_STATIC	0x20 // Indicates this local var retains its value between function calls.
 	#define VAR_DECLARED		0x40 // Indicates this var was declared somehow, not automatic.
@@ -785,6 +786,7 @@ public:
 	{
 		mAliasFor = aTargetVar; // Should always be non-NULL due to various checks elsewhere.
 		mType = VAR_ALIAS; // It might already be this type, so this is just in case it's VAR_NORMAL.
+		mAttrib &= ~VAR_ATTRIB_UNINITIALIZED; // Native code: Only the attribute of the target counts; as in v2.1, native code relies on it.
 	}
 
 	// Retrieves the IObject interface for managing this var's lifetime,
@@ -846,6 +848,13 @@ public:
 	void operator delete[](void *aPtr) {}
 
 	ResultType InitializeConstant();
+
+	// See native_v20.h: v2.0 has no imported variables, which are initialized when they are used first.
+	bool IsVirtual() { return mType == VAR_VIRTUAL; }
+	bool IsUninitializedSelf() { return IsUninitialized(); }
+	bool CanSelfInitialize() { return IsUninitialized() && Type() == VAR_CONSTANT; } // A class is initialized by its first use.
+	void GetValue(ResultToken &aResultToken);
+	ResultType SelfInitialize() { return InitializeConstant(); }
 
 	bool IsUninitializedNormalVar()
 	{

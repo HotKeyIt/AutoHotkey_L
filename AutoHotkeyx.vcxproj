@@ -245,6 +245,10 @@
       <Optimization>MinSpace</Optimization>
     </ClCompile>
     <ClCompile Include="source\error.cpp" />
+    <ClCompile Include="source\native.cpp" />
+    <ClCompile Include="source\native_gen.cpp">
+      <ExceptionHandling>Sync</ExceptionHandling>
+    </ClCompile>
     <ClCompile Include="source\globaldata.cpp" />
     <ClCompile Include="source\hook.cpp" />
     <ClCompile Include="source\hotkey.cpp" />

@@ -468,6 +468,7 @@ bool Object::Delete()
 
 Object::~Object()
 {
+	if (mFlags & NativeWatched) NativeBaseChanged();
 	if (mBase)
 		mBase->Release();
 }
@@ -719,6 +720,7 @@ ResultType Object::SetProperty(ResultToken &aResultToken, int aFlags, name_t aNa
 	{
 		// Completely delete the property, since other sections currently aren't designed to handle properties
 		// with no value (unlike Array and Map items).
+		if (mFlags & NativeWatched) NativeBaseChanged(); // native code
 		mFields.Remove((index_t)(field - mFields), 1);
 		return OK;
 	}
@@ -977,6 +979,7 @@ void Object::EndClassDefinition()
 
 void Object::RemoveMissingProperties()
 {
+	if (mFlags & NativeWatched) NativeBaseChanged(); // native code
 	for (index_t i = mFields.Length(); i > 0; )
 	{
 		i--;
@@ -1196,6 +1199,8 @@ void Object::DeleteProp(ResultToken &aResultToken, int aID, int aFlags, ExprToke
 	auto field = FindField(ParamIndexToString(0, _f_number_buf));
 	if (!field)
 		_o_return_empty;
+	NativeCheckArray(this, field->name); // native code
+	if (mFlags & NativeWatched) NativeBaseChanged();
 	field->ReturnMove(aResultToken); // Return the removed value.
 	mFields.Remove((index_t)(field - mFields), 1);
 	_o_return_empty;
@@ -1426,6 +1431,8 @@ bool Object::DefineMethod(name_t aName, IObject *aFunc)
 
 Property *Object::DefineProperty(name_t aName)
 {
+	NativeCheckArray(this, aName); // native code
+	if (mFlags & NativeWatched) NativeBaseChanged();
 	index_t insert_pos;
 	auto field = FindField(aName, insert_pos);
 	if (!field && !(field = Insert(aName, insert_pos)))
@@ -1529,6 +1536,7 @@ void Object::DefineProp(ResultToken &aResultToken, int aID, int aFlags, ExprToke
 	{
 		prop->SetMethod(method.object);
 	}
+	if (mFlags & NativeWatched) NativeBaseChanged(); // native code
 	AddRef();
 	_o_return(this);
 }
@@ -2556,6 +2564,8 @@ Object::FieldType *Object::Insert(name_t name, index_t at)
 // Inserts a single field with the given key at the given offset.
 // Caller must ensure 'at' is the correct offset for this key.
 {
+	NativeCheckArray(this, name); // native code
+	if (mFlags & NativeWatched) NativeBaseChanged();
 	if (mFields.Length() == mFields.Capacity() && !Expand()  // Attempt to expand if at capacity.
 		|| !(name = _tcsdup(name)))  // Attempt to duplicate key-string.
 	{	// Out of memory.
@@ -3234,6 +3244,8 @@ void Object::CreateRootPrototypes()
 	ErrorPrototype::OS->mFlags &= ~NativeClassPrototype;
 }
 
+thread_local void *SmallStrings::sFirst;
+thread_local int SmallStrings::sCount;
 Object *Object::sAnyPrototype;
 Object *Func::sPrototype;
 Object *Object::sPrototype;
