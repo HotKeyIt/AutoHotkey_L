@@ -56,6 +56,16 @@ enum { SSB_FAIL, SSB_DONE, SSB_CONTINUE, SSB_UNKNOWN };
 
 
 
+/* AutoHotkey: Whether there is another group with the same number, as in
+(?|(ab)|(c))\1. The minimum length of a back reference is unknown then. */
+
+static BOOL
+same_number(const pcre_uchar *group, BOOL utf, int number)
+{
+return PRIV(find_bracket)(group + PRIV(OP_lengths)[*group], utf, number) != NULL;
+}
+
+
 /*************************************************
 *   Find the minimum subject length for a group  *
 *************************************************/
@@ -397,6 +407,7 @@ for (;;)
         {
         ce = cs = (pcre_uchar *)PRIV(find_bracket)(startcode, utf, GET2(slot, 0));
         if (cs == NULL) return -2;
+        if (same_number(cs, utf, GET2(slot, 0))) { d = 0; break; } /* AutoHotkey */
         do ce += GET(ce, 1); while (*ce == OP_ALT);
         if (cc > cs && cc < ce)     /* Simple recursion */
           {
@@ -438,7 +449,8 @@ for (;;)
       ce = cs = (pcre_uchar *)PRIV(find_bracket)(startcode, utf, GET2(cc, 1));
       if (cs == NULL) return -2;
       do ce += GET(ce, 1); while (*ce == OP_ALT);
-      if (cc > cs && cc < ce)    /* Simple recursion */
+      if (same_number(cs, utf, GET2(cc, 1))) d = 0; /* AutoHotkey */
+      else if (cc > cs && cc < ce)    /* Simple recursion */
         {
         d = 0;
         had_recurse = TRUE;
@@ -1503,9 +1515,10 @@ code = (pcre_uchar *)re + re->name_table_offset +
 - A group refers to itself, such as (a|b\1). The minimum length can be wrong and the machine code can crash or miss an empty string.
 - Verbs such as (*ACCEPT) and (*SKIP). The machine code can crash or not end.
 - Callouts, which could be left out.
-- \C in UTF mode, for which the minimum length is wrong. */
+- \C in UTF mode, for which the minimum length is wrong.
+- (*LIMIT_MATCH) and (*LIMIT_RECURSION), since machine code counts differently. */
 
-if ((re->flags & PCRE_NOOPTIMIZE) != 0)
+if ((re->flags & (PCRE_NOOPTIMIZE|PCRE_MLSET|PCRE_RLSET)) != 0)
   return NULL;
 
 /* For an anchored pattern, or an unanchored pattern that has a first char, or
