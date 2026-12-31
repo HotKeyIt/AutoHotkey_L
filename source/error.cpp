@@ -719,7 +719,7 @@ ResultType Script::ScriptError(LPCTSTR aErrorText, LPCTSTR aExtraInfo)
 		return FAIL;
 #endif
 	
-	if (g_script.mErrorStdOut && !g_script.mIsReadyToExecute) // i.e. runtime errors are always displayed via dialog.
+	if ((g_script.mErrorStdOut || g_NativeEmit) && !g_script.mIsReadyToExecute) // i.e. runtime errors are always displayed via dialog.
 	{
 		// See LineError() for details.
 		PrintErrorStdOut(aErrorText, aExtraInfo, mCurrLine ? mCurrLine->mFileIndex : mCurrFileIndex, CurrentLine());
@@ -1207,6 +1207,8 @@ bool Line::CatchThis(ExprTokenType &aThrown) // ACT_CATCH
 
 void Script::ScriptWarning(WarnMode warnMode, LPCTSTR aWarningText, LPCTSTR aExtraInfo, Line *line)
 {
+	if (g_NativeEmit) // Native code: The script was checked before, and nobody could answer a message box.
+		return;
 	if (!line) line = mCurrLine;
 	int fileIndex = line ? line->mFileIndex : mCurrFileIndex;
 	FileIndexType lineNumber = line ? line->mLineNumber : mCombinedLineNumber;

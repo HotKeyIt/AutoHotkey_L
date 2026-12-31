@@ -94,6 +94,7 @@ bool g_OnExitIsRunning = false;
 BOOL g_AllowInterruption = TRUE;  // BOOL vs. bool might improve performance a little for frequently-accessed variables.
 int g_nLayersNeedingTimer = 0;
 int g_nThreads = 0;
+bool g_ManyThreads = false;
 int g_nPausedThreads = 0;
 int g_MaxHistoryKeys = 40;
 DWORD g_InputTimeoutAt = 0;

@@ -3198,7 +3198,7 @@ void Object::Error__New(ResultToken &aResultToken, int aID, int aFlags, ExprToke
 			// Multiple instances of the same function on the stack will all report the same
 			// value due to how UDFs work, but that's very unlikely to be an issue in practice.
 			// This would bypass Object.Call: (Error.Prototype.__New)({base: Error.Prototype})
-			if (se->type != DbgStack::SE_UDF || !se->udf->func->mClass || se->udf->func->mParam[0].var->ToObject() != this)
+			if (se->type != DbgStack::SE_UDF || !se->udf->func->mClass || (se->udf->self ? se->udf->self : se->udf->func->mParam[0].var->ToObject()) != this)
 				break;
 		}
 	}

@@ -264,12 +264,8 @@ struct InputBoxType
 
 // From AutoIt3's InputBox.  This doesn't add a measurable amount of code size, so the compiler seems to implement
 // it efficiently (somewhat like a macro).
-template <class T>
-inline void swap(T &v1, T &v2) {
-	T tmp=v1;
-	v1=v2;
-	v2=tmp;
-}
+#include <utility>
+using std::swap; // Native code: A function of its own would be ambiguous for the containers of the standard library.
 
 // The following functions are used in GUI DPI scaling, so that
 // GUIs designed for a 96 DPI setting (i.e. using absolute coords
@@ -654,7 +650,8 @@ enum ThreadCommands {THREAD_CMD_INVALID, THREAD_CMD_PRIORITY, THREAD_CMD_INTERRU
 class Label; // Forward declaration so that each can use the other.
 class Line
 {
-private:
+	friend struct NativeAccess; // Native code: native.cpp
+public:
 	ResultType EvaluateCondition();
 	ResultType EvaluateSwitchCase(ExprTokenType &aSwitch, SymbolType aSwitchIsNumeric, ExprTokenType &aCase, StringCaseSenseType aStringCaseSense);
 	bool EvaluateLoopUntil(ResultType &aResult);
@@ -1284,7 +1281,7 @@ public:
 // to labels, but label support was removed.
 class IObjectPtr
 {
-protected:
+public:
 	IObject *mObject;
 	
 public:
@@ -1308,7 +1305,7 @@ public:
 // work with old code that wasn't concerned with reference counting.
 class IObjectRef : public IObjectPtr
 {
-private:
+public:
 	IObjectRef & operator = (const IObjectRef &) = delete; // Disable default copy assignment.
 
 public:
@@ -1379,9 +1376,12 @@ struct ScriptItemList
 };
 
 class Func;
-typedef ScriptItemList<Func, 4> FuncList; // Initial count is small since functions aren't expected to contain many nested functions.
+class UserFunc;
+typedef ScriptItemList<UserFunc, 4> FuncList; // Initial count is small since functions aren't expected to contain many nested functions.
 typedef ScriptItemList<Var, VARLIST_INITIAL_SIZE> VarList;
 
+
+#include "native.h"
 
 struct FreeVars
 {
@@ -1421,7 +1421,7 @@ struct FreeVars
 		return new FreeVars(v, aFunc, aVarCount, aOuterVars); // Must use :: to avoid SimpleHeap.
 	}
 
-private:
+public:
 	FreeVars(Var *aVars, UserFunc &aFunc, int aVarCount, FreeVars *aOuterVars)
 		: mVar(aVars), mVarCount(aVarCount), mRefCount(1)
 		, mFunc(&aFunc), mOuterVars(aOuterVars)
@@ -1456,6 +1456,7 @@ struct UDFCallInfo
 	UserFunc *func;
 	VarBkp *backup = nullptr; // Backup of previous instance's local vars.  NULL if no previous instance or no vars.
 	int backup_count = 0; // Number of previous instance's local vars.  0 if no previous instance or no vars.
+	IObject *self = nullptr; // Native code: The value of "this" if the function is compiled (native.h), since its variables aren't used.
 	UDFCallInfo(UserFunc *f) : func(f) {}
 };
 
@@ -1510,6 +1511,18 @@ public:
 class UserFunc : public Func
 {
 public:
+	void *mNative = nullptr;
+	static constexpr bool mIsMacro = false;
+	~UserFunc() { if (mNative) NativeFree(mNative); }
+	static constexpr bool mBackCompatMode = true, mHasExplicitReturn = false; // See native_v20.h.
+	bool IsFatArrow() { return false; } // Its body is a block, as that of any other function.
+	Line *BodyBegin() // The "{" of its body
+	{
+		Line *line = mJumpToLine;
+		while (line && !(line->mActionType == ACT_BLOCK_BEGIN && line->mAttribute == this))
+			line = line->mPrevLine; // Not mParentLine, which a line added to __Init afterward lacks.
+		return line;
+	}
 	int mInstances = 0; // How many instances currently exist on the call stack (due to recursion or thread interruption).  Future use: Might be used to limit how deep recursion can go to help prevent stack overflow.
 	Line *mJumpToLine = nullptr;
 	FuncParam *mParam = nullptr; // Holds an array of FuncParams (array length: mParamCount).
@@ -1592,6 +1605,12 @@ public:
 		// ToolTip, O, ((cos(A_Index) * 500) + 500), A_Index
 
 		ResultType result;
+		if (NativeHasBody(mNative)) // native code
+		{
+			result = NativeBody(mNative, aResultToken);
+			g->CurrentFunc = prev_func;
+			return result;
+		}
 		result = mJumpToLine->ExecUntil(UNTIL_BLOCK_END, aResultToken);
 		if (result == EARLY_RETURN)
 		{
@@ -1695,7 +1714,7 @@ public:
 
 class DECLSPEC_NOVTABLE NativeFunc : public Func
 {
-protected:
+public:
 	NativeFunc(LPCTSTR aName) : Func(aName) {}
 
 public:
@@ -1831,7 +1850,7 @@ class IndexEnumerator : public EnumBase
 {
 public:
 	typedef ResultType (Object::* Callback)(UINT &aIndex, Var *aOutputVar1, Var *aOutputVar2, int aVarCount);
-private:
+public:
 	Object *mObject;
 	UINT mIndex = UINT_MAX;
 	Callback mGetItem;
@@ -2730,7 +2749,7 @@ public:
 	// The following is a workaround for the "w-1" and "h-1" options:
 	int ScaleSize(int x) { return mUsesDPIScaling && x != -1 ? DPIScale(x) : x; }
 
-protected:
+public:
 	bool Delete() override;
 };
 
@@ -2748,9 +2767,19 @@ struct DerefList
 
 
 
+struct ScriptModule
+{
+	LPCTSTR mName;
+	Line *&mFirstLine;
+	VarList &mVars;
+	ScriptModule *mNext = nullptr;
+	static constexpr bool mBackCompatMode = true;
+};
+
 class Script
 {
-private:
+	friend struct NativeAccess;
+public:
 	friend class Hotkey;
 #ifdef CONFIG_DEBUGGER
 	friend class Debugger;
@@ -3086,6 +3115,22 @@ public:
 	// when the program is about to be exited, which will thereby reclaim
 	// the memory used by the abandoned linked lists (otherwise, a memory
 	// leak will result).
+public:
+	bool mLoadingText = false, mUseStdLib = false;
+	int mAddScriptCount = 0;
+	static constexpr bool mBackCompatMode = true;
+	static bool BackCompatMode() { return true; }
+	ScriptModule mMainModule { _T("__Main"), mFirstLine, mVars }, *mFirstModule = &mMainModule;
+	struct ModuleNative { ScriptModule *module; void *code; ModuleNative *next; } *mModuleNative = nullptr;
+	void **NativeOf(ScriptModule *aModule, bool aCreate = false)
+	{
+		for (auto m = mModuleNative; m; m = m->next)
+			if (m->module == aModule)
+				return &m->code;
+		if (!aCreate)
+			return nullptr;
+		return &(mModuleNative = new (SimpleHeap::Alloc<ModuleNative>()) ModuleNative { aModule, nullptr, mModuleNative })->code;
+	}
 };
 
 

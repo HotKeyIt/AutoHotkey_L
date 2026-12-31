@@ -8,3 +8,7 @@ ipch/
 *.aps
 *.sdf
 *.opensdf
+
+# Native code
+/tools/clang/
+/Compile/Compile.exe

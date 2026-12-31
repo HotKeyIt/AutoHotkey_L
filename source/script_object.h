@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include "MdType.h"
+#include "native.h" // native code
 
 #define INVOKE_TYPE			(aFlags & IT_BITMASK)
 #define IS_INVOKE_SET		(aFlags & IT_SET)
@@ -13,9 +14,20 @@
 // ObjectBase - Common base class, implements reference counting.
 //
 
+// Native code: Whether several threads may run scripts (always assumed in the dll).  Reference counts needn't be
+// changed by slow interlocked operations until NewThread is used.
+#ifdef CONFIG_DLL
+#define g_ManyThreads true
+#define OBJECT_POINTER_LEAVES
+#else
+extern bool g_ManyThreads;
+// For functions which give a script the address of an object: it can be passed to a script thread of AutoHotkey.dll.
+#define OBJECT_POINTER_LEAVES (g_ManyThreads = true);
+#endif
+
 class DECLSPEC_NOVTABLE ObjectBase : public IObjectComCompatible
 {
-protected:
+public:
 	ULONG mRefCount;
 #ifdef _WIN64
 	// Used by Object, but defined here on (x64 builds only) to utilize the space
@@ -128,6 +140,34 @@ struct ClassFactoryDef
 // FlatVector - utility class.
 //
 
+// Native code: Memory of strings with up to 15 characters (the smallest size used by Object::Variant), kept for reuse.
+struct SmallStrings
+{
+	enum { CAPACITY = 16, MAX_COUNT = 2000 };
+	thread_local static void *sFirst;
+	thread_local static int sCount;
+	static void *Take()
+	{
+		void *p = sFirst;
+		if (p)
+			sFirst = *(void **)p, --sCount;
+		return p;
+	}
+	static bool Put(void *p)
+	{
+		if (sCount >= MAX_COUNT)
+			return false;
+		*(void **)p = sFirst;
+		sFirst = p, ++sCount;
+		return true;
+	}
+	static void Clear()
+	{
+		while (void *p = Take())
+			free(p);
+	}
+};
+
 template <typename T, typename index_t = ::size_t>
 class FlatVector
 {
@@ -157,7 +197,8 @@ public:
 		if (data->size)
 		{
 			FreeRange(0, data->length);
-			free(data);
+			if (sizeof(T) != sizeof(TCHAR) || data->size != SmallStrings::CAPACITY || !SmallStrings::Put(data)) // native code
+				free(data);
 			data = &Empty;
 		}
 	}
@@ -167,6 +208,9 @@ public:
 		index_t length = data->length;
 		ASSERT(new_size > 0 && new_size >= length);
 		Data *d = data->size ? data : nullptr;
+		if (sizeof(T) == sizeof(TCHAR) && new_size == SmallStrings::CAPACITY && !d && (d = (Data *)SmallStrings::Take())) // native code
+			;
+		else
 		if (  !(d = (Data *)realloc(d, new_size * sizeof(T) + sizeof(Data)))  )
 			return false;
 		data = d;
@@ -259,12 +303,13 @@ class Array;
 
 class Object : public ObjectBase
 {
+	friend struct NativeAccess; friend struct NativeFast; // Native code: native.cpp
 public:
 	// The type of an array element index or count.
 	// Use unsigned to avoid the need to check for negatives.
 	typedef UINT index_t;
 
-protected:
+public:
 	typedef LPTSTR name_t;
 	typedef FlatVector<TCHAR> String;
 
@@ -323,7 +368,8 @@ protected:
 	{
 		ClassPrototype = 0x01,
 		NativeClassPrototype = 0x02,
-		LastObjectFlag = 0x02
+		LastObjectFlag = 0x02,
+		CannotOwnProps = 0
 	};
 
 	Object *CloneTo(Object &aTo);
@@ -331,7 +377,7 @@ protected:
 	~Object();
 	bool Delete() override;
 
-private:
+public:
 	Object *mBase = nullptr;
 	FlatVector<FieldType, index_t> mFields;
 
@@ -351,7 +397,7 @@ private:
 		return SetInternalCapacity(mFields.Capacity() ? mFields.Capacity() * 2 : 4);
 	}
 
-protected:
+public:
 	ResultType GetProperty(ResultToken &aResultToken, int aFlags, name_t aName, ExprTokenType &aThisToken, ExprTokenType *aParam[], int aParamCount);
 	ResultType SetProperty(ResultToken &aResultToken, int aFlags, name_t aName, ExprTokenType &aThisToken, ExprTokenType *aParam[], int aParamCount);
 	ResultType CallProperty(ResultToken &aResultToken, int aFlags, name_t aName, ExprTokenType &aThisToken, ExprTokenType *aParam[], int aParamCount);
@@ -418,6 +464,7 @@ public:
 		return true;
 	}
 	
+	IObject *ClassGetPrototypeBackwardCompatible() { return GetOwnPropObj(_T("Prototype")); } // See native_v20.h.
 	IObject *GetOwnPropObj(name_t aName)
 	{
 		auto field = FindField(aName);
@@ -442,6 +489,7 @@ public:
 		auto field = FindField(aName, insert_pos);
 		if (!field && !(field = Insert(aName, insert_pos)))
 			return false;
+		if (mFlags & NativeWatched) NativeBaseChanged(); // native code
 		return field->Assign(aValue);
 	}
 
@@ -452,6 +500,7 @@ public:
 	void DeleteOwnProp(name_t aName)
 	{
 		auto field = FindField(aName);
+		if (mFlags & NativeWatched) NativeBaseChanged(); // native code
 		if (field)
 			mFields.Remove((index_t)(field - mFields), 1);
 	}
@@ -468,6 +517,7 @@ public:
 			aNewBase->AddRef();
 		if (mBase)
 			mBase->Release();
+		if (mFlags & NativeWatched) NativeBaseChanged(); // native code
 		mBase = aNewBase;
 	}
 
@@ -551,7 +601,8 @@ public:
 
 class Array : public Object
 {
-private:
+	friend struct NativeAccess; friend struct NativeFast; // Native code: native.cpp
+public:
 	Variant *mItem = nullptr;
 	index_t mLength = 0, mCapacity = 0;
 
@@ -622,6 +673,7 @@ public:
 
 class Map : public Object
 {
+	friend struct NativeAccess; friend struct NativeFast; // Native code: native.cpp
 	union Key // Which of its members is used depends on the field's position in the mItem array.
 	{
 		LPTSTR s;
@@ -822,14 +874,14 @@ public:
 
 class BufferObject : public Object
 {
-private:
+public:
 	static void *getVTable()
 	{
 		BufferObject sBuffer(0, 0);
 		return *(void **)&sBuffer;
 	}
 
-protected:
+public:
 	void *mData;
 	size_t mSize;
 	BufferObject(void *aData = nullptr, size_t aSize = 0) : mData(aData), mSize(aSize) {}
@@ -863,7 +915,7 @@ public:
 
 class ClipboardAll : public BufferObject
 {
-private:
+public:
 	ClipboardAll() : BufferObject() {}
 
 public:

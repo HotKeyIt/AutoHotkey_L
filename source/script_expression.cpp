@@ -1788,6 +1788,10 @@ bool UserFunc::Call(ResultToken &aResultToken, ExprTokenType *aParam[], int aPar
 	if (!Func::Call(aResultToken, aParam, aParamCount))
 		return false;
 
+	bool native_result;
+	if (mNative && !aUpVars && NativeCall(this, aResultToken, aParam, aParamCount, native_result)) // native code
+		return native_result;
+
 		UDFCallInfo recurse(this);
 
 		int j, count_of_actuals_that_have_formals;

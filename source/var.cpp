@@ -833,6 +833,18 @@ void Var::Get(ResultToken &aResultToken)
 
 
 
+void Var::GetValue(ResultToken &aResultToken)
+{
+	if (mType == VAR_ALIAS)
+		return mAliasFor->GetValue(aResultToken);
+	if (mType != VAR_VIRTUAL)
+		return ToToken(aResultToken);
+	aResultToken.symbol = SYM_INTEGER;
+	Get(aResultToken);
+	if (aResultToken.symbol == SYM_OBJECT)
+		aResultToken.object->AddRef();
+}
+
 void Var::Free(int aWhenToFree)
 // The name "Free" is a little misleading because this function:
 // ALWAYS sets the variable to be blank (except for static variables and aExcludeAliases==true).
