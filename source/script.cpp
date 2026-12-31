@@ -10283,6 +10283,12 @@ ResultType Line::ExecUntil(ExecUntilMode aMode, ResultToken *aResultToken, Line 
 				{
 					if (thrown_token) // The new error takes precedence over this one.
 						g_script.FreeExceptionToken(thrown_token);
+					if (result == EARLY_RETURN && aResultToken) // The value isn't going to be returned.
+					{
+						aResultToken->Free();
+						aResultToken->mem_to_free = nullptr;
+						aResultToken->SetValue(_T(""), 0);
+					}
 					if (res == FAIL || res == EARLY_EXIT)
 						// Above: It's borderline whether Exit should be valid here, but it's allowed for
 						// two reasons: 1) if the script was non-persistent it could have already terminated
@@ -10390,14 +10396,12 @@ ResultType Line::ExecUntil(ExecUntilMode aMode, ResultToken *aResultToken, Line 
 
 			size_t switch_value_mem_size = 0;
 			ResultToken switch_value;
+			switch_value.symbol = SYM_INVALID; // For a switch with no value, or in case ExpandSingleArg() fails.
 			switch_value.mem_to_free = NULL;
 			SymbolType switch_is_numeric = PURE_NOT_NUMERIC;
 			StringCaseSenseType string_case_sense = SCS_INVALID; // In this case, the default value indicates numeric comparison should be used when appropriate.
 			if (!line->mArgc) // Switch with no value: find the first 'true' case.
-			{
-				switch_value.symbol = SYM_INVALID;
 				result = OK;
-			}
 			else
 			{
 				// Load time validation has ensured that at least the first parameter is present in this case.
@@ -10407,9 +10411,11 @@ ResultType Line::ExecUntil(ExecUntilMode aMode, ResultToken *aResultToken, Line 
 				{
 					// The CaseSense parameter was specified.
 					ResultToken case_sense_value;
+					case_sense_value.symbol = SYM_INVALID;
 					case_sense_value.mem_to_free = NULL;
+					LPTSTR case_sense_buf = NULL; // Separate from mem_to_free, which may receive the result of a function.
 					size_t mem_size = 0;
-					result = line->ExpandSingleArg(1, case_sense_value, case_sense_value.mem_to_free, mem_size);
+					result = line->ExpandSingleArg(1, case_sense_value, case_sense_buf, mem_size);
 					if (result == OK)
 					{
 						string_case_sense = TokenToStringCase(case_sense_value);
@@ -10417,6 +10423,7 @@ ResultType Line::ExecUntil(ExecUntilMode aMode, ResultToken *aResultToken, Line 
 						result = string_case_sense >= SCS_INSENSITIVE_LOGICAL ? line->LineError(ERR_PARAM2_INVALID) : OK;
 					}
 					case_sense_value.Free();
+					free(case_sense_buf);
 				}
 				if (result == OK)
 				{
@@ -10469,6 +10476,7 @@ ResultType Line::ExecUntil(ExecUntilMode aMode, ResultToken *aResultToken, Line 
 					for (arg = 0; arg < arg_count; ++arg)
 					{
 						ResultToken case_value;
+						case_value.mem_to_free = NULL;
 						result = case_line->ExpandSingleArg(arg, case_value, our_deref_buf, our_deref_buf_size);
 						if (result != OK)
 						{
@@ -10481,6 +10489,7 @@ ResultType Line::ExecUntil(ExecUntilMode aMode, ResultToken *aResultToken, Line 
 							result = EvaluateSwitchCase(switch_value, switch_is_numeric, case_value, string_case_sense);
 							if (result != CONDITION_TRUE && result != CONDITION_FALSE)
 							{
+								case_value.Free();
 								line_to_execute = NULL; // Do not execute default case.
 								break;
 							}
@@ -10489,8 +10498,7 @@ ResultType Line::ExecUntil(ExecUntilMode aMode, ResultToken *aResultToken, Line 
 						}
 						else
 							found = TokenToBOOL(case_value);
-						if (case_value.symbol == SYM_OBJECT)
-							case_value.object->Release();
+						case_value.Free();
 						if (found)
 						{
 							line_to_execute = case_line->mNextLine;
@@ -10516,6 +10524,8 @@ ResultType Line::ExecUntil(ExecUntilMode aMode, ResultToken *aResultToken, Line 
 				else
 					switch_value.Free();
 			}
+			else
+				switch_value.Free();
 
 			DEPRIVATIZE_S_DEREF_BUF;
 

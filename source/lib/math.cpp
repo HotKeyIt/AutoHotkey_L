@@ -45,6 +45,9 @@ BIF_DECL(BIF_Round)
 	}
 	Throw_if_Param_NaN(0);
 	double value = ParamIndexToDouble(0);
+	if (param2 > 0)
+		if (int len = RoundToText(value, param2, _f_retval_buf))
+			_f_return_p(_f_retval_buf, len);
 	value = (value >= 0.0 ? qmathFloor(value * multiplier + 0.5)
 		: qmathCeil(value * multiplier - 0.5)) / multiplier;
 

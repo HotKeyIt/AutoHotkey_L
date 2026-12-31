@@ -18,6 +18,8 @@ GNU General Public License for more details.
 #include <olectl.h> // for OleLoadPicture()
 #include <gdiplus.h> // Used by LoadPicture().
 #include "util.h"
+#include <emmintrin.h>
+#include <math.h>
 #include "globaldata.h"
 
 
@@ -3227,6 +3229,28 @@ int FTOA(double aValue, LPTSTR aBuf, int aBufSize)
 // Numbers printed in scientific notation may not contain a decimal point.
 // Caller must ensure there is sufficient buffer size to avoid truncating the output.
 {
+	// Numbers with up to three binary digits after the point are common and don't need the slow function.
+	double eighths = aValue * 8;
+	if (eighths > -9e15 && eighths < 9e15 && aValue != 0 && aBufSize >= 32)
+	{
+		auto n = (__int64)eighths;
+		if (n == eighths && (!(n & 7) || n > -800000000000000 && n < 800000000000000)) // At most 17 digits
+		{
+			LPTSTR p = aBuf;
+			if (n < 0)
+				*p++ = '-', n = -n;
+			TCHAR digits[24], *d = digits + _countof(digits);
+			auto whole = (unsigned __int64)n >> 3;
+			do *--d = (TCHAR)('0' + whole % 10); while (whole /= 10);
+			while (d < digits + _countof(digits))
+				*p++ = *d++;
+			*p++ = '.';
+			int part = (int)(n & 7) * 125; // Thousandths
+			do *p++ = (TCHAR)('0' + part / 100), part = part % 100 * 10; while (part);
+			*p = '\0';
+			return (int)(p - aBuf);
+		}
+	}
 	int result = sntprintf(aBuf, aBufSize, _T("%.17g"), aValue);
 	
 	// the 'g' specifier might cause the result to lack a decimal point. 
@@ -3254,6 +3278,102 @@ PWSTR GetDocumentsFolder()
 	if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, KF_FLAG_DONT_VERIFY, NULL, &path)))
 		return path;
 	return nullptr;
+}
+
+
+
+int QuickNumber(LPCTSTR s, __int64 &aInteger, double &aDouble)
+// Converts text of the most common format, [-]digits[.digits].  Returns PURE_INTEGER (both values are set), PURE_FLOAT
+// (aDouble is set), or PURE_NOT_NUMERIC for anything else, which might nevertheless be a number.
+{
+	bool negative = *s == '-';
+	if (negative)
+		++s;
+	unsigned __int64 n = 0;
+	int digits = 0, places = 0;
+	for (; *s - '0' < 10u; ++s, ++digits)
+		n = n * 10 + (*s - '0');
+	if (!digits || digits > 18)
+		return PURE_NOT_NUMERIC;
+	if (!*s)
+	{
+		aInteger = negative ? -(__int64)n : (__int64)n;
+		aDouble = negative ? -(double)(__int64)n : (double)(__int64)n;
+		return PURE_INTEGER;
+	}
+	if (*s++ != '.')
+		return PURE_NOT_NUMERIC;
+	for (; *s - '0' < 10u; ++s, ++places)
+		n = n * 10 + (*s - '0');
+	if (*s || !places || digits + places > 15) // Both numbers must be exact, then the result is rounded correctly.
+		return PURE_NOT_NUMERIC;
+	static const double sPower[] = { 1, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15 };
+	aDouble = (double)(__int64)n / sPower[places];
+	if (negative)
+		aDouble = -aDouble;
+	return PURE_FLOAT;
+}
+
+
+
+int RoundToText(double aValue, int aPlaces, LPTSTR aBuf)
+// Rounds aValue and writes it with aPlaces decimal places, like BIF_Round().  Returns the length, or 0 if the
+// result can't be calculated exactly this way (aBuf is unchanged).
+{
+	static const double sPower[] = { 1, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9 };
+	if (aPlaces < 1 || aPlaces >= _countof(sPower))
+		return 0;
+	double power = sPower[aPlaces], n = aValue * power; // n becomes the digits of the result.
+	if (!(n > -1e15 && n < 1e15))
+		return 0;
+	n = aValue >= 0.0 ? floor(n + 0.5) : ceil(n - 0.5);
+	if (!n && aValue < 0) // -0.0
+		return 0;
+	LPTSTR p = aBuf;
+	auto i = (__int64)n;
+	if (i < 0)
+		*p++ = '-', i = -i;
+	TCHAR digits[24], *end = digits + _countof(digits), *d = end;
+	do *--d = (TCHAR)('0' + i % 10); while (i /= 10);
+	while (end - d <= aPlaces)
+		*--d = '0';
+	while (end - d > aPlaces)
+		*p++ = *d++;
+	*p++ = '.';
+	while (d < end)
+		*p++ = *d++;
+	*p = '\0';
+	return (int)(p - aBuf);
+}
+
+
+
+size_t StrCaseAscii(LPTSTR aTo, LPCTSTR aText, size_t aLength, bool aUpper)
+// Copies and converts ASCII characters until there is another one (or null).  Returns how many; the caller does the rest.
+// Both pointers can be the same.
+{
+	size_t i = 0;
+#ifdef UNICODE
+	const auto before = _mm_set1_epi16(aUpper ? 'a' - 1 : 'A' - 1), after = _mm_set1_epi16(aUpper ? 'z' + 1 : 'Z' + 1);
+	const auto one = _mm_set1_epi16(1), last = _mm_set1_epi16(127), bit = _mm_set1_epi16(0x20);
+	for (; i + 8 <= aLength; i += 8)
+	{
+		const auto c = _mm_loadu_si128((const __m128i *)(aText + i));
+		if (_mm_movemask_epi8(_mm_or_si128(_mm_cmpgt_epi16(one, c), _mm_cmpgt_epi16(c, last)))) // From 0x8000 on, they are negative.
+			break;
+		const auto letter = _mm_and_si128(_mm_cmpgt_epi16(c, before), _mm_cmpgt_epi16(after, c));
+		_mm_storeu_si128((__m128i *)(aTo + i), _mm_xor_si128(c, _mm_and_si128(letter, bit)));
+	}
+#endif
+	const TCHAR first = aUpper ? 'a' : 'A';
+	for (; i < aLength; ++i)
+	{
+		const TCHAR c = aText[i];
+		if (c - 1u > 126)
+			break;
+		aTo[i] = (UINT)(c - first) < 26 ? c ^ 0x20 : c;
+	}
+	return i;
 }
 
 

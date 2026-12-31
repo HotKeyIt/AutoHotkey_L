@@ -534,15 +534,22 @@ bool ParsePositiveInteger(LPCTSTR buf, T &i)
 	return *buf != '-' && ParseInteger(buf, i);
 }
 
+int QuickNumber(LPCTSTR s, __int64 &aInteger, double &aDouble);
+
 inline double ATOF(LPCTSTR buf)
 // Unlike some Unix versions of strtod(), the VC++ version does not seem to handle hex strings
 // such as "0xFF" automatically.  So this macro must check for hex because some callers rely on that.
 // Also, it uses _strtoi64() vs. strtol() so that more of a double's capacity can be utilized:
 {
+	__int64 i; double d;
+	if (QuickNumber(buf, i, d))
+		return d;
 	return IsHex(buf) ? (double)nstrtoi64(buf) : _tstof(buf);
 }
 
 int FTOA(double aValue, LPTSTR aBuf, int aBufSize);
+int RoundToText(double aValue, int aPlaces, LPTSTR aBuf);
+size_t StrCaseAscii(LPTSTR aTo, LPCTSTR aText, size_t aLength, bool aUpper);
 
 #define ITOA(value, buf)	_itot(value, buf, 10)
 #define ITOA64(value, buf)	_i64tot(value, buf, 10)

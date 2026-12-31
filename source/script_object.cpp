@@ -2309,6 +2309,12 @@ ResultType RegExMatchObject::GetEnumItem(UINT &aIndex, Var *aKey, Var *aVal, int
 Map::Pair *Map::FindItem(IntKeyType val, index_t left, index_t right, index_t &insert_pos)
 // left and right must be set by caller to the appropriate bounds within mItem.
 {
+	if (left < right) // Integer keys often are consecutive.
+	{
+		auto offset = (unsigned __int64)(val - mItem[left].key.i);
+		if (offset < right - left && mItem[left + (index_t)offset].key.i == val)
+			return &mItem[left + (index_t)offset];
+	}
 	while (left < right)
 	{
 		index_t mid = left + ((right - left) >> 1);
@@ -2399,6 +2405,38 @@ Map::Pair *Map::FindItem(LPTSTR val, index_t left, index_t right, index_t &inser
 	bool use_locale = mFlags & MapUseLocale;
 	index_t mid;
 	int first_char = caseless ? 0 : *val;
+	if (!caseless) // The same as below, but faster.
+	{
+		mid = mLast;
+		if (mid >= left && mid < right && mItem[mid].key_c == first_char && !_tcscmp(val, mItem[mid].key.s))
+			return &mItem[mid];
+		// All keys between two others begin with the characters which these have in common.
+		size_t same_left = 0, same_right = 0;
+		while (left < right)
+		{
+			mid = left + ((right - left) >> 1);
+			auto &item = mItem[mid];
+			int result = first_char - item.key_c;
+			size_t i = 0;
+			if (!result)
+			{
+				LPCTSTR key = item.key.s;
+				for (i = min(same_left, same_right); val[i] == key[i]; ++i)
+					if (!val[i])
+					{
+						mLast = mid;
+						return &item;
+					}
+				result = (int)(TBYTE)val[i] - (int)(TBYTE)key[i];
+			}
+			if (result < 0)
+				right = mid, same_right = i;
+			else
+				left = mid + 1, same_left = i;
+		}
+		insert_pos = left;
+		return nullptr;
+	}
 	while (left < right)
 	{
 		mid = left + ((right - left) >> 1);
@@ -2543,6 +2581,7 @@ Map::Pair *Map::Insert(SymbolType key_type, Key key, index_t at)
 	// There is now definitely room in mItem for a new item.
 
 	auto &item = mItem[at];
+	mLast = at;
 	if (at < mCount)
 		// Move existing items to make room.
 		memmove(&item + 1, &item, (mCount - at) * sizeof(Pair));

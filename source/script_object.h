@@ -644,6 +644,7 @@ class Map : public Object
 
 	Pair *mItem = nullptr;
 	index_t mCount = 0, mCapacity = 0;
+	index_t mLast = 0; // The item found or inserted the last time, which is often needed again.
 
 	// Holds the index of the first key of a given type within mItem.  Must be in the order: int, object, string.
 	// Compared to storing the key-type with each key-value pair, this approach saves 4 bytes per key (excluding

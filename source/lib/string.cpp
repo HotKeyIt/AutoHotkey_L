@@ -346,6 +346,10 @@ BIF_DECL(BIF_StrCase)
 	aResultToken.symbol = SYM_STRING;
 	contents = aResultToken.marker;
 
+	if (_f_callee_id != FID_StrTitle) // The usual case, much faster.
+		contents += StrCaseAscii(contents, contents, length, _f_callee_id == FID_StrUpper);
+	if (!*contents)
+		return;
 	if (_f_callee_id == FID_StrLower)
 		CharLower(contents);
 	else if (_f_callee_id == FID_StrUpper)
@@ -413,6 +417,7 @@ BIF_DECL(BIF_StrReplace)
 bif_impl FResult StrSplit(StrArg aInputString, ExprTokenType *aDelimiters, optl<StrArg> aOmitChars, optl<int> aMaxParts, IObject *&aRetVal)
 {
 	LPTSTR *aDelimiterList = NULL;
+	TCHAR number_buf[MAX_NUMBER_SIZE];
 	int aDelimiterCount = 0;
 	auto aOmitList = aOmitChars.value_or_empty();
 	int splits_left = -2;
@@ -441,7 +446,7 @@ bif_impl FResult StrSplit(StrArg aInputString, ExprTokenType *aDelimiters, optl<
 		else
 		{
 			aDelimiterList = (LPTSTR *)_alloca(sizeof(LPTSTR *));
-			*aDelimiterList = TokenToString(*aDelimiters);
+			*aDelimiterList = TokenToString(*aDelimiters, number_buf);
 			aDelimiterCount = **aDelimiterList != '\0'; // i.e. non-empty string.
 		}
 	}
