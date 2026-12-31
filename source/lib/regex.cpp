@@ -259,7 +259,14 @@ int RegExCallout(pcret_callout_block *cb)
 	// Callout functions must be resolved each time, since patterns are cached, and the scope
 	// may be different each time the pattern is executed.  Aside from potentially having the
 	// wrong nested function, AddRef/Release would be needed in places to support closures.
-	auto callout_name = *cb->user_callout ? cb->user_callout : _T("pcre_callout");
+	// The upper half of the number is the length of the name, which is in front of the ")" (see CHAR_C in pcre_compile.c).
+	TCHAR callout_name[256] = _T("pcre_callout");
+	if (int length = cb->callout_number >> 8)
+	{
+		tmemcpy(callout_name, cd.re_text + cd.options_length + cb->pattern_position - 1 - length, length);
+		callout_name[length] = '\0';
+		cb->callout_number &= 0xFF;
+	}
 	auto callout_var = g_script.FindVar(callout_name, 0, FINDVAR_FOR_READ);
 	auto callout_func = callout_var ? callout_var->ToObject() : nullptr;
 	if (!callout_func)
@@ -343,6 +350,52 @@ int RegExCallout(pcret_callout_block *cb)
 	return (int)number_to_return;
 }
 
+#define AUTO_STUDY_USES 2 // The pattern is compiled to machine code when it is used the third time.
+
+static int RegExExec(const pcret *aRE, const pcret_extra *aExtra, LPCTSTR aHaystack, int aLength, int aStart, int aOptions, int *aOffset, int aOffsetSize)
+// The machine code of a pattern has 32 KB of stack.  If that isn't enough, the pattern is interpreted, with its own limits.
+{
+	int result = pcret_exec(aRE, aExtra, aHaystack, aLength, aStart, aOptions, aOffset, aOffsetSize);
+	if (result == PCRE_ERROR_JIT_STACKLIMIT)
+	{
+		pcret_extra extra = *aExtra;
+		extra.flags &= ~PCRE_EXTRA_EXECUTABLE_JIT;
+		result = pcret_exec(aRE, &extra, aHaystack, aLength, aStart, aOptions, aOffset, aOffsetSize);
+	}
+	if (result >= 0 && aOffset[1] < aOffset[0]) // Possible with \K in a lookahead.  Nothing can handle a negative length.
+		aOffset[1] = aOffset[0];
+	return result;
+}
+
+
+static bool FixSurrogates(LPTSTR aPattern, bool aReplace)
+// Half of a character (a surrogate without its pair) in a pattern has never matched anything, except a second half which isn't
+// repeated, but PCRE can hang while compiling it or read past the end of the pattern.  Replaces it with U+FFFD, or if !aReplace, only
+// returns whether there is one.
+{
+	bool found = false;
+	for (; *aPattern; ++aPattern)
+	{
+		if ((*aPattern & 0xF800) != 0xD800)
+			continue;
+		if (*aPattern < 0xDC00)
+		{
+			if ((aPattern[1] & 0xFC00) == 0xDC00) // A complete character.
+			{
+				++aPattern;
+				continue;
+			}
+		}
+		else if (!aPattern[1] || !_tcschr(_T("*+?{\\ \t\r\n\v\f#"), aPattern[1]) && _tcsncmp(aPattern + 1, _T("(?#"), 3))
+			continue; // Not repeated.
+		if (!aReplace)
+			return true;
+		*aPattern = 0xFFFD;
+		found = true;
+	}
+	return found;
+}
+
 pcret *get_compiled_regex(LPCTSTR aRegEx, pcret_extra *&aExtra, int *aOptionsLength, ResultToken *aResultToken)
 // Returns the compiled RegEx, or NULL on failure.
 // This function is called by things other than built-in functions so it should be kept general-purpose.
@@ -387,6 +440,7 @@ pcret *get_compiled_regex(LPCTSTR aRegEx, pcret_extra *&aExtra, int *aOptionsLen
 		LPTSTR re_raw;      // The RegEx's literal string pattern such as "abc.*123".
 		pcret *re_compiled; // The RegEx in compiled form.
 		pcret_extra *extra; // NULL unless a study() was done (and NULL even then if study() didn't find anything).
+		int uses; // See AUTO_STUDY_USES.
 		// int pcre_options; // Not currently needed in the cache since options are implicitly inside re_compiled.
 		int options_length; // Lexikos: See aOptionsLength comment at beginning of this function.
 	};
@@ -561,7 +615,12 @@ break_both:
 	pcret *re_compiled;
 
 	// COMPILE THE REGEX.
-	if (   !(re_compiled = pcret_compile2(pat, pcre_options, &error_code, &error_msg, &error_offset, NULL))   )
+	LPTSTR fixed_pat = FixSurrogates(const_cast<LPTSTR>(pat), false) ? _tcsdup(pat) : NULL;
+	if (fixed_pat)
+		FixSurrogates(fixed_pat, true);
+	re_compiled = pcret_compile2(fixed_pat ? fixed_pat : pat, pcre_options, &error_code, &error_msg, &error_offset, NULL);
+	free(fixed_pat);
+	if (!re_compiled)
 	{
 		if (aResultToken) // A non-NULL value indicates our caller is RegExMatch() or RegExReplace() in a script.
 		{
@@ -577,8 +636,6 @@ break_both:
 
 	if (do_study)
 	{
-		// Enabling JIT compilation adds about 68 KB to the final executable size, which seems to outweigh
-		// the speed-up that a minority of scripts would get.  Pass the option anyway, in case it is enabled:
 		aExtra = pcret_study(re_compiled, PCRE_STUDY_JIT_COMPILE, &error_msg); // aExtra is an output parameter for caller.
 		// Above returns NULL on failure or inability to find anything worthwhile in its study.  NULL is exactly
 		// the right value to pass to exec() to indicate "no study info".
@@ -615,6 +672,9 @@ break_both:
 	this_entry.re_raw = _tcsdup(aRegEx); // _strdup() is very tiny and basically just calls _tcslen+malloc+_tcscpy.
 	this_entry.re_compiled = re_compiled;
 	this_entry.extra = aExtra;
+	// Compiling the pattern to machine code takes several times as long as compiling it otherwise, so it is done only when the
+	// pattern is used repeatedly.  pcre_study() does nothing if it could change the result.
+	this_entry.uses = do_study ? AUTO_STUDY_USES : 0;
 	// "this_entry.pcre_options" doesn't exist because it isn't currently needed in the cache.  This is
 	// because the RE's options are implicitly stored inside re_compiled.
 
@@ -633,6 +693,11 @@ break_both:
 	return re_compiled; // Indicate success.
 
 match_found: // RegEx was found in the cache at position sLastFound, so return the cached info back to the caller.
+	if (sCache[sLastFound].uses < AUTO_STUDY_USES && ++sCache[sLastFound].uses == AUTO_STUDY_USES)
+	{
+		const char *study_error;
+		sCache[sLastFound].extra = pcret_study(sCache[sLastFound].re_compiled, PCRE_STUDY_JIT_COMPILE, &study_error);
+	}
 	aExtra = sCache[sLastFound].extra;
 	if (aOptionsLength) // Lexikos: See aOptionsLength comment at beginning of this function.
 		*aOptionsLength = sCache[sLastFound].options_length; 
@@ -664,7 +729,7 @@ LPCTSTR RegExMatch(LPCTSTR aHaystack, LPCTSTR aNeedleRegEx)
 	int offset[RXM_INT_COUNT];
 
 	// Execute the regex.
-	int captured_pattern_count = pcret_exec(re, extra, aHaystack, (int)_tcslen(aHaystack), 0, 0, offset, RXM_INT_COUNT);
+	int captured_pattern_count = RegExExec(re, extra, aHaystack, (int)_tcslen(aHaystack), 0, 0, offset, RXM_INT_COUNT);
 	if (captured_pattern_count < 0) // PCRE_ERROR_NOMATCH or some kind of error.
 		return NULL;
 
@@ -740,8 +805,17 @@ void RegExReplace(ResultToken &aResultToken, ExprTokenType *aParam[], int aParam
 	{
 		// Execute the expression to find the next match.
 		captured_pattern_count = (limit == 0) ? PCRE_ERROR_NOMATCH // Only when limit is exactly 0 are we done replacing.  All negative values are "replace all".
-			: pcret_exec(aRE, aExtra, aHaystack, aHaystackLength, aStartingOffset
+			: RegExExec(aRE, aExtra, aHaystack, aHaystackLength, aStartingOffset
 				, empty_string_is_not_a_match, aOffset, aNumberOfIntsInOffset);
+
+		if (captured_pattern_count > 0 && aOffset[0] < aStartingOffset) // \K in a lookbehind.  What has been copied already can't be replaced.
+		{
+			aOffset[0] = aStartingOffset;
+			if (aOffset[1] <= aStartingOffset && empty_string_is_not_a_match) // The same empty string again
+				captured_pattern_count = PCRE_ERROR_NOMATCH;
+			else if (aOffset[1] < aStartingOffset)
+				aOffset[1] = aStartingOffset;
+		}
 
 		if (captured_pattern_count == PCRE_ERROR_NOMATCH)
 		{
@@ -937,7 +1011,7 @@ void RegExReplace(ResultToken &aResultToken, ExprTokenType *aParam[], int aParam
 								if (IsNumeric(substring_name, true, false, true)) // Seems best to allow floating point such as 1.0 because it will then get truncated to an integer.  It seems to rare that anyone would want to use floats as names.
 									ref_num = _ttoi(substring_name); // Uses _ttoi() vs. ATOI to avoid potential overlap with non-numeric names such as ${0x5}, which should probably be considered a name not a number?  In other words, seems best not to make some names that start with numbers "special" just because they happen to be hex numbers.
 								else // For simplicity, no checking is done to ensure it consists of the "32 alphanumeric characters and underscores".  Let pcre_get_stringnumber() figure that out for us.
-									ref_num = pcret_get_first_set(aRE, substring_name, aOffset); // Returns a negative on failure, which when stored in ref_num is relied upon as an indicator.
+									ref_num = pcret_get_first_set(aRE, substring_name, aOffset, captured_pattern_count); // Returns a negative on failure, which when stored in ref_num is relied upon as an indicator.
 							}
 							//else it's too long, so it seems best (debatable) to treat it as a unmatched/unfound name, i.e. "".
 							src = closing_brace; // Set things up for the next iteration to resume at the char after "${..}"
@@ -1133,22 +1207,21 @@ BIF_DECL(BIF_RegEx)
 	int *offset = (int *)_alloca(number_of_ints_in_offset * sizeof(int)); // _alloca() boosts performance and seems safe because subpattern_count would usually have to be ridiculously high to cause a stack overflow.
 
 	// The following section supports callouts (?C) and (*MARK:NAME).
-	LPTSTR mark;
+	LPTSTR mark = nullptr;
 	RegExCalloutData callout_data;
 	callout_data.re = re;
 	callout_data.re_text = needle;
 	callout_data.options_length = options_length;
 	callout_data.pattern_count = pattern_count;
 	callout_data.result_token = &aResultToken;
+	// A copy of what study() returned, since a callout can use the same pattern.
+	pcret_extra extra_buf;
 	if (extra)
-	{	// S (study) option was specified, use existing pcre_extra struct.
-		extra->flags |= PCRE_EXTRA_CALLOUT_DATA | PCRE_EXTRA_MARK;	
-	}
+		extra_buf = *extra;
 	else
-	{	// Allocate a pcre_extra struct to pass callout_data.
-		extra = (pcret_extra *)_alloca(sizeof(pcret_extra));
-		extra->flags = PCRE_EXTRA_CALLOUT_DATA | PCRE_EXTRA_MARK;
-	}
+		extra_buf.flags = 0;
+	extra = &extra_buf;
+	extra->flags |= PCRE_EXTRA_CALLOUT_DATA | PCRE_EXTRA_MARK;
 	// extra->callout_data is used to pass callout_data to PCRE.
 	extra->callout_data = &callout_data;
 	// callout_data.extra is used by RegExCallout, which only receives a pointer to callout_data.
@@ -1165,7 +1238,7 @@ BIF_DECL(BIF_RegEx)
 	// OTHERWISE, THIS IS RegExMatch() not RegExReplace().
 
 	// EXECUTE THE REGEX.
-	int captured_pattern_count = pcret_exec(re, extra, haystack, haystack_length
+	int captured_pattern_count = RegExExec(re, extra, haystack, haystack_length
 		, starting_offset, 0, offset, number_of_ints_in_offset);
 
 	int match_offset = 0; // Set default for no match/error cases below.

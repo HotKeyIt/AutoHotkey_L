@@ -1,4 +1,4 @@
-﻿/* config.h.  Generated from config.h.in by configure.  */
+/* config.h.  Generated from config.h.in by configure.  */
 /* config.h.in.  Generated from configure.ac by autoheader.  */
 
 #include "../../config.h" // Allow AutoHotkey config.h to define charset (_MBCS or UNICODE).
@@ -213,6 +213,11 @@ set the limit at 16000 recursions. A 64Mb stack, on the other hand, can support 
 /* This limit is parameterized just in case anybody ever wants to change it.
    Care must be taken if it is increased, because it guards against integer
    overflow caused by enormously large patterns. */
+/* The limit of nested parentheses, which protects the stack of pcre_compile. */
+#ifndef PARENS_NEST_LIMIT
+#define PARENS_NEST_LIMIT 250
+#endif
+
 #ifndef MAX_NAME_COUNT
 #define MAX_NAME_COUNT 10000
 #endif
@@ -252,7 +257,7 @@ set the limit at 16000 recursions. A 64Mb stack, on the other hand, can support 
 #define PACKAGE_NAME "PCRE"
 
 /* Define to the full name and version of this package. */
-#define PACKAGE_STRING "PCRE 8.30"
+#define PACKAGE_STRING "PCRE 8.45"
 
 /* Define to the one symbol short name of this package. */
 #define PACKAGE_TARNAME "pcre"
@@ -261,7 +266,7 @@ set the limit at 16000 recursions. A 64Mb stack, on the other hand, can support 
 /* #undef PACKAGE_URL */
 
 /* Define to the version of this package. */
-#define PACKAGE_VERSION "8.30"
+#define PACKAGE_VERSION "8.45"
 
 /* The value of PCREGREP_BUFSIZE determines the size of buffer used by
    pcregrep to hold parts of the file it is searching. On systems that support
@@ -307,7 +312,7 @@ set the limit at 16000 recursions. A 64Mb stack, on the other hand, can support 
 #endif
 
 /* Define to enable support for Just-In-Time compiling. */
-/* #undef SUPPORT_JIT */
+#define SUPPORT_JIT
 
 /* Define to allow pcregrep to be linked with libbz2, so that it is able to
    handle .bz2 files. */
@@ -352,7 +357,7 @@ set the limit at 16000 recursions. A 64Mb stack, on the other hand, can support 
 
 /* Version number of package */
 #ifndef VERSION
-#define VERSION "8.30"
+#define VERSION "8.45"
 #endif
 
 /* Define to empty if `const' does not conform to ANSI C. */
